@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const REMOVE_BG_API_KEY = process.env.REMOVE_BG_API_KEY || '';
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 const ERROR_MESSAGES: Record<string, string> = {
   FILE_TOO_LARGE: '图片太大了，请压缩后重试',
@@ -42,6 +42,7 @@ export async function POST(request: NextRequest) {
 
     // If no API key configured, return mock response for demo
     if (!REMOVE_BG_API_KEY) {
+      // Just return the original image as demo
       const base64 = await fileToBase64(file);
       return NextResponse.json({ success: true, result: base64 });
     }
@@ -51,15 +52,25 @@ export async function POST(request: NextRequest) {
     removeBgFormData.append('image_file', file);
     removeBgFormData.append('size', 'auto');
 
-    const response = await fetch('https://api.remove.bg/v1.0/removebg', {
-      method: 'POST',
-      headers: {
-        'X-Api-Key': REMOVE_BG_API_KEY,
-      },
-      body: removeBgFormData,
-    });
+    let response: Response;
+    try {
+      response = await fetch('https://api.remove.bg/v1.0/removebg', {
+        method: 'POST',
+        headers: {
+          'X-Api-Key': REMOVE_BG_API_KEY,
+        },
+        body: removeBgFormData,
+      });
+    } catch (fetchError) {
+      console.error('[remove-bg] Fetch error:', fetchError);
+      return NextResponse.json(
+        { success: false, error: 'API_ERROR' },
+        { status: 500 }
+      );
+    }
 
     if (!response.ok) {
+      console.error('[remove-bg] Remove.bg error:', response.status, await response.text());
       if (response.status === 402) {
         return NextResponse.json(
           { success: false, error: 'RATE_LIMIT' },
@@ -76,7 +87,8 @@ export async function POST(request: NextRequest) {
     const base64 = await blobToBase64(blob);
 
     return NextResponse.json({ success: true, result: base64 });
-  } catch {
+  } catch (err) {
+    console.error('[remove-bg] Unexpected error:', err);
     return NextResponse.json(
       { success: false, error: 'API_ERROR' },
       { status: 500 }
@@ -93,11 +105,10 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
+async function blobToBase64(blob: Blob): Promise<string> {
+  const arrayBuffer = await blob.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+  const base64 = buffer.toString('base64');
+  const mimeType = blob.type || 'image/png';
+  return `data:${mimeType};base64,${base64}`;
 }

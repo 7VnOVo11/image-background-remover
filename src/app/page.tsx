@@ -23,6 +23,8 @@ export default function Home() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const processImage = useCallback(async (file: File) => {
+    if (!file) return;
+
     // Validate
     if (file.size > MAX_FILE_SIZE) {
       setError(ERROR_MESSAGES.FILE_TOO_LARGE);
@@ -36,8 +38,7 @@ export default function Home() {
     }
 
     // Show original image
-    const original = await fileToDataUrl(file);
-    setOriginalImage(original);
+    setOriginalImage(URL.createObjectURL(file));
     setResultImage(null);
     setError(null);
     setState('uploading');
@@ -64,7 +65,8 @@ export default function Home() {
 
       setResultImage(data.result);
       setState('done');
-    } catch {
+    } catch (err) {
+      console.error('Upload error:', err);
       setError(ERROR_MESSAGES.API_ERROR);
       setState('error');
     }
@@ -78,25 +80,50 @@ export default function Home() {
     [processImage]
   );
 
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      setIsDragging(false);
-      const file = e.dataTransfer.files?.[0];
-      if (file) processImage(file);
-    },
-    [processImage]
-  );
+  // Drag events on the drop zone
+  const handleDragEnter = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  }, []);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     setIsDragging(true);
   }, []);
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    setIsDragging(false);
+    e.stopPropagation();
+    // Only hide if leaving the drop zone entirely
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX;
+    const y = e.clientY;
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
+      setIsDragging(false);
+    }
   }, []);
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragging(false);
+
+      const files = e.dataTransfer.files;
+      if (files.length > 0) {
+        const file = files[0];
+        if (VALID_TYPES.includes(file.type)) {
+          processImage(file);
+        } else {
+          setError(ERROR_MESSAGES.INVALID_FORMAT);
+          setState('error');
+        }
+      }
+    },
+    [processImage]
+  );
 
   const downloadResult = useCallback(() => {
     if (!resultImage) return;
@@ -119,45 +146,49 @@ export default function Home() {
       <div className="w-full max-w-2xl">
         {/* Header */}
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-white mb-2">
-            BgRemover
-          </h1>
-          <p className="text-slate-400">
-            移除图片背景 · AI 驱动 · 免费使用
-          </p>
+          <h1 className="text-4xl font-bold text-white mb-2">BgRemover</h1>
+          <p className="text-slate-400">移除图片背景 · AI 驱动 · 免费使用</p>
         </div>
 
-        {/* Upload Area */}
+        {/* Upload Area - idle or error state */}
         {(state === 'idle' || state === 'error') && (
           <div
-            onDrop={handleDrop}
+            onDragEnter={handleDragEnter}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
-            onClick={() => fileInputRef.current?.click()}
+            onDrop={handleDrop}
             className={`
               relative border-2 border-dashed rounded-2xl p-12 text-center cursor-pointer
-              transition-all duration-200
-              ${
-                isDragging
-                  ? 'border-blue-400 bg-blue-500/10'
-                  : 'border-slate-600 hover:border-slate-500 hover:bg-slate-800/50'
+              transition-all duration-200 select-none
+              ${isDragging
+                ? 'border-blue-400 bg-blue-500/20 scale-[1.02]'
+                : 'border-slate-600 hover:border-slate-500 hover:bg-slate-800/50'
               }
             `}
           >
+            {/* Hidden file input */}
             <input
+              id="file-upload"
               ref={fileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp"
               onChange={handleFileSelect}
-              className="hidden"
+              className="sr-only"
             />
-            <div className="text-6xl mb-4">🖼️</div>
-            <p className="text-lg text-white mb-2">
-              拖拽图片到此处，或点击选择文件
-            </p>
-            <p className="text-sm text-slate-500">
-              支持 JPG、PNG、WebP，最大 10MB
-            </p>
+
+            {/* Visual clickable area */}
+            <label
+              htmlFor="file-upload"
+              className="block cursor-pointer"
+            >
+              <div className="text-6xl mb-4 select-none">🖼️</div>
+              <p className="text-lg text-white mb-2">
+                {isDragging ? '松开以上传' : '拖拽图片到此处，或点击选择文件'}
+              </p>
+              <p className="text-sm text-slate-500">
+                支持 JPG、PNG、WebP，最大 10MB
+              </p>
+            </label>
           </div>
         )}
 
@@ -211,12 +242,8 @@ export default function Home() {
               </div>
               <div className="bg-slate-800/50 rounded-2xl p-4">
                 <p className="text-slate-400 mb-3 text-sm text-center">移除背景</p>
-                <div className="relative rounded-lg overflow-hidden checkerboard">
-                  <img
-                    src={resultImage}
-                    alt="Result"
-                    className="w-full"
-                  />
+                <div className="relative rounded-lg overflow-hidden bg-checkerboard">
+                  <img src={resultImage} alt="Result" className="w-full" />
                 </div>
               </div>
             </div>
@@ -245,20 +272,11 @@ export default function Home() {
         </p>
       </div>
 
-      <style jsx>{`
-        .checkerboard {
+      <style jsx global>{`
+        .bg-checkerboard {
           background-image: url("data:image/svg+xml,%3Csvg width='16' height='16' viewBox='0 0 16 16' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='8' height='8' fill='%23ffffff'/%3E%3Crect x='8' y='8' width='8' height='8' fill='%23ffffff'/%3E%3Crect x='8' width='8' height='8' fill='%23e5e7eb'/%3E%3Crect y='8' width='8' height='8' fill='%23e5e7eb'/%3E%3C/svg%3E");
         }
       `}</style>
     </main>
   );
-}
-
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
